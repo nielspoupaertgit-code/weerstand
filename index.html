@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Weerstand Quiz — Raad de waarde</title>
+  <style>
+    :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial;}
+    body{display:flex;flex-direction:column;align-items:center;gap:18px;padding:28px;background:linear-gradient(180deg,#0f172a,#071031);color:#e6eef8}
+    h1{font-size:20px;margin:0 0 8px;text-align:center}
+    .card{background:linear-gradient(180deg,rgba(255,255,255,0.03),rgba(255,255,255,0.01));padding:18px;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,0.6);width:340px}
+    .res-svg{display:block;margin:12px auto}
+    .controls{display:flex;flex-direction:column;gap:8px}
+    label{font-size:13px;color:#bcd3f7}
+    input[type="text"],input[type="number"]{width:100%;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.02);color:inherit}
+    .row{display:flex;gap:8px}
+    button{padding:8px 12px;border-radius:10px;border:0;background:#7c3aed;color:white;font-weight:600;cursor:pointer}
+    .hint{font-size:13px;color:#99b6f6}
+    .feedback{margin-top:10px;padding:10px;border-radius:8px;background:rgba(255,255,255,0.02);font-size:14px}
+    .small{font-size:12px;color:#9fb5e8}
+    .footer{margin-top:8px;font-size:12px;color:#9fb5e8;text-align:center}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Weerstand-quiz 🌈 — schrijf de waarde (Ω) & nauwkeurigheid (%)</h1>
+
+    <!-- SVG resistor with 4 bands (we'll color bands by JS) -->
+    <svg id="resistor" class="res-svg" width="300" height="120" viewBox="0 0 300 120" xmlns="http://www.w3.org/2000/svg">
+      <!-- wires -->
+      <line x1="0" y1="60" x2="60" y2="60" stroke="#d1d5db" stroke-width="6" stroke-linecap="round" />
+      <line x1="240" y1="60" x2="300" y2="60" stroke="#d1d5db" stroke-width="6" stroke-linecap="round" />
+      <!-- body -->
+      <rect x="60" y="40" width="180" height="40" rx="10" ry="10" fill="#fde68a" stroke="#b0914a" stroke-width="2" />
+      <!-- bands (placeholders) -->
+      <rect id="band1" x="92" y="36" width="10" height="48" rx="2" fill="#000" />
+      <rect id="band2" x="122" y="36" width="10" height="48" rx="2" fill="#000" />
+      <rect id="band3" x="152" y="36" width="10" height="48" rx="2" fill="#000" />
+      <rect id="band4" x="182" y="36" width="10" height="48" rx="2" fill="#D4AF37" />
+      <!-- small labels for clarity -->
+      <text id="bandLabel" x="150" y="110" text-anchor="middle" class="small">Klik 'Nieuw' voor een nieuwe weerstand</text>
+    </svg>
+
+    <div class="controls">
+      <div class="row">
+        <div style="flex:1">
+          <label>Waarde (typ een getal; k voor kilo, M voor mega mag) — Ω staat er al achter</label>
+          <div style="display:flex;gap:6px;align-items:center">
+            <input id="valueInput" type="text" placeholder="bijv. 220 of 4.7k" autocomplete="off" />
+            <div style="padding:6px 10px;border-radius:8px;background:rgba(255,255,255,0.02);">Ω</div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <label>Nauwkeurigheid / tolerantie (typ alleen het nummer, zonder %)</label>
+        <input id="tolInput" type="number" placeholder="bijv. 5" />
+      </div>
+
+      <div class="row">
+        <button id="checkBtn">Check</button>
+        <button id="newBtn" style="background:#06b6d4">Nieuw</button>
+      </div>
+
+      <div id="feedback" class="feedback" aria-live="polite"></div>
+      <div class="footer small">Hint: 4-rings: 1e 2e cijfers, 3e = multiplier, 4e = tolerantie</div>
+    </div>
+  </div>
+
+  <script>
+    // kleur -> cijfers & multiplier & tolerantie
+    const colorMap = {
+      black:{d:0,m:1},brown:{d:1,m:10,t:1},red:{d:2,m:100,t:2},orange:{d:3,m:1e3},
+      yellow:{d:4,m:1e4},green:{d:5,m:1e5,t:0.5},blue:{d:6,m:1e6,t:0.25},
+      violet:{d:7,m:1e7,t:0.1},grey:{d:8,m:1e8,t:0.05},white:{d:9,m:1e9},
+      gold:{m:0.1,t:5},silver:{m:0.01,t:10}
+    };
+
+    const colorNames = Object.keys(colorMap);
+
+    // map kleur namen naar zichtbare kleuren
+    const cssColorFor = {
+      black:'#000000',brown:'#7c3e19',red:'#b91c1c',orange:'#ea580c',yellow:'#f59e0b',
+      green:'#16a34a',blue:'#2563eb',violet:'#7c3aed',grey:'#6b7280',white:'#ffffff',
+      gold:'#d4af37',silver:'#c0c0c0'
+    };
+
+    function randChoice(arr){return arr[Math.floor(Math.random()*arr.length)];}
+
+    // maak een random 4-band weerstand (met geldige tolerantie kleuren voor band4)
+    function randomResistor(){
+      // first two bands: any color 0-9 except gold/silver
+      const digits = ['black','brown','red','orange','yellow','green','blue','violet','grey','white'];
+      const b1 = randChoice(digits);
+      const b2 = randChoice(digits);
+      // multiplier: can be digits or gold/silver
+      const multOptions = ['black','brown','red','orange','yellow','green','blue','violet','grey','white','gold','silver'];
+      const b3 = randChoice(multOptions);
+      // tolerance: pick among colors that have t defined in map
+      const tolOptions = ['brown','red','green','blue','violet','grey','gold','silver'];
+      const b4 = randChoice(tolOptions);
+      return [b1,b2,b3,b4];
+    }
+
+    function drawBands(bands){
+      document.getElementById('band1').setAttribute('fill',cssColorFor[bands[0]]);
+      document.getElementById('band2').setAttribute('fill',cssColorFor[bands[1]]);
+      document.getElementById('band3').setAttribute('fill',cssColorFor[bands[2]]);
+      document.getElementById('band4').setAttribute('fill',cssColorFor[bands[3]]);
+      document.getElementById('bandLabel').textContent = bands.map(b=>b).join(' — ');
+    }
+
+    function computeValue(bands){
+      const b1 = colorMap[bands[0]];
+      const b2 = colorMap[bands[1]];
+      const b3 = colorMap[bands[2]];
+      const b4 = colorMap[bands[3]];
+      const firstTwo = (b1.d*10 + b2.d);
+      const value = firstTwo * b3.m; // in ohm
+      const tol = (b4.t !== undefined) ? b4.t : null; // might be null if color has no tol
+      return {value,tol};
+    }
+
+    // accepteer inputs like "4.7k" or "220" or "3M"
+    function parseUserValue(str){
+      if(!str) return null;
+      str = str.trim();
+      const suffix = str.slice(-1).toLowerCase();
+      let num = parseFloat(str);
+      if(isNaN(num)){
+        // maybe user used letter without number spacing, try to extract
+        const m = str.match(/([0-9]+\.?[0-9]*)([kKmM]?)/);
+        if(!m) return null;
+        num = parseFloat(m[1]);
+        if(m[2].toLowerCase()==='k') num *= 1e3;
+        if(m[2].toLowerCase()==='m') num *= 1e6;
+        return num;
+      }
+      if(suffix==='k') return num*1e3;
+      if(suffix==='m') return num*1e6;
+      return num;
+    }
+
+    // format value to readable string (use Ω or kΩ)
+    function formatOhm(v){
+      if(v>=1e6) return (v/1e6).toFixed(3).replace(/\.0+$/,'') + ' MΩ';
+      if(v>=1e3) return (v/1e3).toFixed(3).replace(/\.0+$/,'') + ' kΩ';
+      return v + ' Ω';
+    }
+
+    // main
+    let currentBands = null;
+    let currentComputed = null;
+
+    function newResistor(){
+      currentBands = randomResistor();
+      drawBands(currentBands);
+      currentComputed = computeValue(currentBands);
+      document.getElementById('feedback').textContent = 'Typ jouw gok en druk op Check — veel succes ✨';
+      document.getElementById('valueInput').value = '';
+      document.getElementById('tolInput').value = '';
+    }
+
+    document.getElementById('newBtn').addEventListener('click', newResistor);
+
+    document.getElementById('checkBtn').addEventListener('click', ()=>{
+      const userValRaw = document.getElementById('valueInput').value;
+      const userTolRaw = document.getElementById('tolInput').value;
+      const usrVal = parseUserValue(userValRaw);
+      const usrTol = userTolRaw === '' ? null : Number(userTolRaw);
+      const fb = document.getElementById('feedback');
+      if(usrVal===null || isNaN(usrVal)){
+        fb.innerHTML = '<strong>Oeps:</strong> kon jouw waarde niet lezen. Gebruik bvb. 220 of 4.7k of 3M.';
+        return;
+      }
+      const correct = currentComputed.value;
+      const correctTol = currentComputed.tol;
+
+      // check value equality (exact match) OR allow a small rounding tolerance when k/M used
+      const okValue = Math.abs(usrVal - correct) < 1e-6;
+
+      let valueMsg = okValue ? '✅ Waarde juist: ' + formatOhm(correct) : '❌ Waarde fout. Correct is ' + formatOhm(correct);
+      let tolMsg = '';
+      if(correctTol===null){
+        tolMsg = ' (tolerantiekleur heeft geen standaardwaarde)';
+      } else {
+        if(usrTol===null) tolMsg = ' • Tolerantie is ' + correctTol + '% (je hebt niets ingevuld)';
+        else if(Math.abs(usrTol - correctTol) < 1e-6) tolMsg = '✅ Tolerantie juist: ' + correctTol + '%';
+        else tolMsg = '❌ Tolerantie fout. Correct is ' + correctTol + '%';
+      }
+
+      fb.innerHTML = valueMsg + '<br/>' + tolMsg + '<div class="small" style="margin-top:8px">Kleuren: ' + currentBands.join(' — ') + '</div>';
+    });
+
+    // start
+    newResistor();
+  </script>
+</body>
+</html>
